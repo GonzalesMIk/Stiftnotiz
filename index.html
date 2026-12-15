@@ -781,6 +781,9 @@ function rtCmd(cmd,val){if(!ed||ed.kind!=='tbox')return;try{document.execCommand
 function rtSize(fs){rtPendFs=fs;rtCmd('fontSize','7');}
 function rtList(type){const ps=rtParas();if(!ps.length)return;const all=ps.every(p=>p.dataset.list===type);
   ps.forEach(p=>{if(all){delete p.dataset.list;delete p.dataset.ck;}else p.dataset.list=type;});rtInput();}
+function rtNum(lvl){const ps=rtParas();if(!ps.length)return;
+  const all=ps.every(p=>p.dataset.list==='num'&&(+p.dataset.lvl||0)===lvl);
+  ps.forEach(p=>{if(all&&lvl===0){delete p.dataset.list;delete p.dataset.lvl;return;}p.dataset.list='num';delete p.dataset.ck;if(lvl)p.dataset.lvl=lvl;else delete p.dataset.lvl;});rtInput();}
 function rtIndent(d){rtParas().forEach(p=>{const v=clamp((+p.dataset.lvl||0)+d,0,5);if(v)p.dataset.lvl=v;else delete p.dataset.lvl;});rtInput();}
 function rtAlign(a){rtParas().forEach(p=>{if(a==='left')delete p.dataset.al;else p.dataset.al=a;});rtInput();}
 function rtHead(){const ps=rtParas();const all=ps.length&&ps.every(p=>p.dataset.h);ps.forEach(p=>{if(all)delete p.dataset.h;else p.dataset.h='1';});rtInput();}
@@ -930,7 +933,7 @@ function updateCtx(){const bar=$('#ctxbar');bar.innerHTML='';
     FONTSIZES.forEach(([fs,l])=>add(l,()=>rtSize(fs),{title:'Schriftgröße '+l}));sepc();
     [['#fde047','Textmarker gelb'],['#86efac','Textmarker grün'],['#f9a8d4','Textmarker rosa'],['#93c5fd','Textmarker blau']].forEach(([c,t])=>add('',()=>rtCmd('hiliteColor',c),{bg:c,title:t}));
     add('',()=>rtCmd('hiliteColor','transparent'),{bg:null,title:'Textmarker entfernen'});sepc();
-    add('•',()=>rtList('bullet'),{title:'Aufzählung'});add('1.',()=>rtList('num'),{title:'Nummerierung'});add('☐',()=>rtList('check'),{title:'Checkliste'});
+    add('•',()=>rtList('bullet'),{title:'Aufzählung'});add('1.',()=>rtNum(0),{title:'Nummerierung / Hauptpunkt'});add('a)',()=>rtNum(1),{title:'Unterpunkt a) b) c)'});add('☐',()=>rtList('check'),{title:'Checkliste'});
     add('',()=>rtIndent(-1),{icon:'indL',title:'Ausrücken (Shift+Tab)'});add('',()=>rtIndent(1),{icon:'indR',title:'Einrücken (Tab)'});sepc();
     add('',()=>rtAlign('left'),{icon:'alL',title:'Linksbündig'});add('',()=>rtAlign('center'),{icon:'alC',title:'Zentriert'});add('',()=>rtAlign('right'),{icon:'alR',title:'Rechtsbündig'});
     add('Überschrift',rtHead);sepc();boxOpts(it);add('Fertig',()=>commitEdit());setTimeout(rtState,0);}
