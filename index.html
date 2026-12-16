@@ -238,6 +238,40 @@ function snapPt(q,excl){GUIDES={v:[],h:[]};let x=q[0],y=q[1];
 function snapEnd(q,p0,kind){const r=snapPt(q);if(r.ref)return r;
   if(p0&&!SET.snap&&!altDown&&!GUIDES.v.length&&!GUIDES.h.length&&(kind==='line'||kind==='arrow'||kind==='dim')){const a=angSnap(p0,q);CROSS=[a[0],a[1]];return a;}
   return r;}
+/* ---------- Präzisions-Zeiger ---------- */
+const PP={on:false,x:0,y:0,ang:typeof SET.ppAng==='number'?SET.ppAng:45,el:null,g:null};
+function ppPlace(){if(!PP.el)return;PP.el.style.transform='translate('+PP.x+'px,'+PP.y+'px)';PP.g.setAttribute('transform','rotate('+PP.ang+')');}
+function ppClient(x,y){const r=stageRect();return [r.left+x,r.top+y];}
+function ppFake(x,y,id){const c=ppClient(x,y);return {clientX:c[0],clientY:c[1],pointerType:'touch',pressure:0.5,button:0,buttons:1,pointerId:id,preventDefault(){}};}
+function ppBuild(){const el=document.createElement('div');el.id='pp';el.style.cssText='position:absolute;left:0;top:0;width:0;height:0;z-index:7;pointer-events:none';
+  el.innerHTML='<svg width="1" height="1" style="overflow:visible;position:absolute;left:0;top:0"><g>'+
+    '<line x1="8" y1="0" x2="46" y2="0" stroke="#1d4ed8" stroke-width="2"/>'+
+    '<circle cx="0" cy="0" r="7" fill="none" stroke="#1d4ed8" stroke-width="1.5"/><path d="M-12 0H-3M3 0H12M0 -12V-3M0 3V12" stroke="#1d4ed8" stroke-width="1.5"/>'+
+    '<path class="ppM" d="M46 0L118 -36L118 36Z" fill="rgba(37,99,235,.13)" stroke="#2563eb" stroke-width="1.5" style="pointer-events:all;cursor:move;touch-action:none"/>'+
+    '<rect class="ppD" x="121" y="-36" width="80" height="72" rx="9" fill="rgba(37,99,235,.26)" stroke="#2563eb" stroke-width="1.5" style="pointer-events:all;cursor:crosshair;touch-action:none"/>'+
+    '<circle class="ppR" cx="220" cy="0" r="13" fill="#fff" stroke="#2563eb" stroke-width="1.5" style="pointer-events:all;cursor:grab;touch-action:none"/>'+
+    '<text x="220" y="6" text-anchor="middle" font-size="17" fill="#2563eb" style="pointer-events:none">⟳</text>'+
+    '<text x="96" y="7" text-anchor="middle" font-size="20" fill="#1d4ed8" style="pointer-events:none">✥</text>'+
+    '<text x="161" y="8" text-anchor="middle" font-size="24" fill="#1d4ed8" style="pointer-events:none">✎</text></g></svg>';
+  stage.appendChild(el);PP.el=el;PP.g=el.querySelector('g');
+  const drag=(t,start,move,end)=>t.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();try{t.setPointerCapture(e.pointerId);}catch(x){}
+    const st={fx:e.clientX,fy:e.clientY,x:PP.x,y:PP.y,id:e.pointerId};start&&start(e,st);
+    const mv=ev=>{if(ev.pointerId===st.id)move(ev,st);},up=ev=>{if(ev.pointerId!==st.id)return;t.removeEventListener('pointermove',mv);t.removeEventListener('pointerup',up);t.removeEventListener('pointercancel',up);end&&end(ev,st);};
+    t.addEventListener('pointermove',mv);t.addEventListener('pointerup',up);t.addEventListener('pointercancel',up);});
+  const clampPos=()=>{const r=stageRect();PP.x=clamp(PP.x,0,r.width);PP.y=clamp(PP.y,0,r.height);};
+  drag(el.querySelector('.ppM'),null,(ev,st)=>{PP.x=st.x+ev.clientX-st.fx;PP.y=st.y+ev.clientY-st.fy;clampPos();ppPlace();
+      if(SET.cross&&CROSS_TOOLS.includes(S.tool)){const c=ppClient(PP.x,PP.y);snapPt(toPage(c[0],c[1]));}req();});
+  const dr=el.querySelector('.ppD');
+  drag(dr,(e,st)=>{if(ed)commitEdit();closeMenu();closePop();if(act||S.tool==='hand')return;const f=ppFake(PP.x,PP.y,'pp');
+      act=startTool(S.tool,f,toPage(f.clientX,f.clientY));actPtr=act?'pp':null;actType='touch';dr.setAttribute('fill','rgba(37,99,235,.5)');req();},
+    (ev,st)=>{const evs=(ev.getCoalescedEvents&&ev.getCoalescedEvents().length)?ev.getCoalescedEvents():[ev];
+      const fakes=evs.map(ce=>ppFake(st.x+ce.clientX-st.fx,st.y+ce.clientY-st.fy,'pp'));PP.x=st.x+ev.clientX-st.fx;PP.y=st.y+ev.clientY-st.fy;ppPlace();
+      if(act&&actPtr==='pp'){const f=fakes[fakes.length-1];act.move&&act.move(f,toPage(f.clientX,f.clientY),fakes);}req();},
+    ()=>{dr.setAttribute('fill','rgba(37,99,235,.26)');if(act&&actPtr==='pp'){const a=act;act=null;actPtr=null;const f=ppFake(PP.x,PP.y,'pp');a.up&&a.up(f,toPage(f.clientX,f.clientY));GUIDES=null;updateCtx();req();}});
+  drag(el.querySelector('.ppR'),null,ev=>{const c=ppClient(PP.x,PP.y);PP.ang=Math.round(Math.atan2(ev.clientY-c[1],ev.clientX-c[0])*180/Math.PI);ppPlace();},
+    ()=>{SET.ppAng=PP.ang;saveSet();});}
+function ppToggle(){PP.on=!PP.on;if(PP.on){if(!PP.el)ppBuild();const r=stageRect();PP.x=r.width*0.42;PP.y=r.height*0.38;PP.el.style.display='';ppPlace();toast('Zeiger: Dreieck = bewegen · Rechteck = zeichnen · Kreis = drehen');}
+  else if(PP.el)PP.el.style.display='none';updateTB();}
 function drawGuides(c){const s=S.view.s,cross=SET.cross&&CROSS&&!ed&&CROSS_TOOLS.includes(S.tool),g=GUIDES&&(act||cross)?GUIDES:null;if(!cross&&!g)return;
   c.save();c.lineWidth=1/s;
   if(cross){c.strokeStyle='rgba(75,85,99,.5)';c.setLineDash([4/s,4/s]);c.beginPath();c.moveTo(CROSS[0],0);c.lineTo(CROSS[0],A4H);c.moveTo(0,CROSS[1]);c.lineTo(A4W,CROSS[1]);c.stroke();}
@@ -924,6 +958,7 @@ const ICON={
   arrow:'<path d="M5 19L19 5"/><path d="M11 5h8v8"/>',
   rect:'<rect x="4" y="6" width="16" height="12" rx="1"/>',
   ellipse:'<ellipse cx="12" cy="12" rx="9" ry="6.5"/>',
+  pp:'<circle cx="6.5" cy="6.5" r="2.5"/><path d="M6.5 1v2.5M6.5 9.5V12M1 6.5h2.5M9.5 6.5H12"/><path d="M10 10l4.5 4.5"/><path d="M14 12l3-1 4 4-4 4-4-4z"/>',
   magnet:'<path d="M5 4h5v8a2 2 0 0 0 4 0V4h5v8a7 7 0 0 1-14 0z"/><path d="M5 8h5M14 8h5"/>',
   paint:'<path d="M4 20c2.5 0 3.5-1.2 3.5-3a2.5 2.5 0 0 1 5 0"/><path d="M10.5 14.5L19 6l-1-1-8.5 8.5"/><path d="M15 5l4 4"/>',
   fill:'<path d="M5 11l6.5-6.5L18 11l-6.5 6.5z"/><path d="M5 11h13"/><path d="M20 14c1 1.5 1.5 2.4 1.5 3.1a1.5 1.5 0 0 1-3 0c0-.7.5-1.6 1.5-3.1z"/>',
@@ -985,6 +1020,7 @@ function buildToolbar(){const tb=$('#toolbar');tb.innerHTML='';const touch=isTou
     p.style.flexDirection='column';p.style.minWidth='270px';
     T('align','Ausrichtungslinien + Fang an Elementen');T('cross','Fadenkreuz beim Zeichnen/Aufziehen');T('snap','Raster-Fang (2,5 mm)');
     const h=document.createElement('div');h.className='lbl';h.textContent='Am PC: Alt gedrückt halten = Fang kurz aus';p.appendChild(h);}));mg.id='magBtn';mg.classList.add('grp');
+  B(svg(ICON.pp),'Präzisions-Zeiger – zeichnen mit dem Finger ohne Verdecken',ppToggle).id='ppBtn';
   B(svg(ICON.undo),'Rückgängig (Strg+Z)',undo).id='undoBtn';B(svg(ICON.redo),'Wiederholen (Strg+Y)',redo).id='redoBtn';sep();
   B(svg(ICON.more),'Menü',openMenu).id='moreBtn';updateTB();}
 let uiTouch=null;function applyUI(){const t=isTouchUI();if(t!==uiTouch){uiTouch=t;closePop();buildToolbar();updateCtx();}}
@@ -994,6 +1030,7 @@ function updateTB(){document.querySelectorAll('#toolbar [data-tool]').forEach(b=
   document.querySelectorAll('#toolbar [data-color]').forEach(b=>b.classList.toggle('on',b.dataset.color===S.color));
   const cu=$('.sw-custom');if(cu)cu.classList.toggle('on',!COLORS.includes(S.color));
   document.querySelectorAll('#toolbar [data-width]').forEach(b=>b.classList.toggle('on',+b.dataset.width===S.width));
+  const pb=$('#ppBtn');if(pb)pb.classList.toggle('on',PP.on);
   const mb=$('#magBtn');if(mb)mb.classList.toggle('on',!!(SET.align||SET.snap));
   const u=$('#undoBtn'),r=$('#redoBtn');if(u)u.disabled=!S.undo.length;if(r)r.disabled=!S.redo.length;
   const g=$('#grpShape');if(g){const inG=SHAPE_TOOLS.some(t=>t[0]===S.tool);if(inG)lastShape=S.tool;g.innerHTML=svg(ICON[lastShape]);g.classList.toggle('on',inG);}
@@ -1436,6 +1473,7 @@ function helpDialog(){modal({title:'Kurzanleitung',body:`<ul>
 <li><b>Gruppen:</b> mehrere Elemente auswählen → „Gruppieren“. Die Gruppe wird dann als Ganzes ausgewählt und verschoben. Ein Element darin nochmals antippen = bearbeiten.</li>
 <li><b>Zuordnen:</b> Element oder Gruppe auswählen → „Zuordnen“. Eine oder mehrere Personen (Kürzel) wählen, dazu optional Beschreibung, Termin, erledigt. Das Kürzel-Schild antippen öffnet die Zuordnung wieder. Menü → „Wer hat was?“ zeigt alles nach Person.</li>
 <li><b>Zeichenfeld:</b> Rechteck aufziehen → Malmodus im Vollbild: Pinsel (Fineliner, Bleistift, Filzstift, Marker, Sprühdose), Radierer (pixelgenau), Füllen, Linie/Rechteck/Kreis (Umriss oder gefüllt), Pipette, zwei Ebenen (Linien oben, Farbe unten). Zwei Finger zoomen. „Fertig“ speichert. Fotos: auswählen → „Bemalen“.</li>
+<li><b>Präzisions-Zeiger</b> (Knopf mit Fadenkreuz oben): blendet einen Zeiger ein. Finger im <b>Dreieck</b> = Zeiger bewegen, Finger im <b>Rechteck</b> = an der Spitze zeichnen bzw. das gewählte Werkzeug benutzen (Linie: Drücken = Start, Loslassen = Ende; Auswahl: Element an der Spitze greifen). <b>Runder Punkt</b> = Zeiger drehen.</li>
 <li><b>Fang &amp; Ausrichtung</b> (Magnet-Knopf): Beim Verschieben, Vergrößern und Anlegen erscheinen rosa Hilfslinien, wenn Kanten oder Mitten mit anderen Elementen, der Seitenmitte oder dem 15-mm-Rand fluchten – das Element rastet dort ein. Bei Linie, Rechteck, Maß, Hinweis, Textfeld, Zeichenfeld und Tabelle zeigt ein Fadenkreuz die Position. Alt gedrückt = Fang kurz aus.</li>
 <li><b>Fotos:</b> Bild- oder Kamera-Knopf, Strg+V oder per Drag & Drop. Mit Stift/Pfeil/Text direkt darauf beschriften.</li>
 <li><b>Zoomen/Verschieben:</b> zwei Finger · Mausrad verschiebt · Strg+Mausrad zoomt · Leertaste+Ziehen · Hand-Werkzeug.</li>
