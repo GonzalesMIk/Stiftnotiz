@@ -1,5 +1,5 @@
-const C='stiftnotiz-v15';
-const FILES=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const C='stiftnotiz-v16';
+const FILES=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./mp4box.all.min.js','./mp4-muxer.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(FILES)));self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
 self.addEventListener('fetch',e=>{
