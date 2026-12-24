@@ -1691,8 +1691,50 @@ async function chooseVideoStart(it){const d=assets.get(it.v);if(!(d instanceof B
   const ok=await modal({title:'Startbild wählen',body,buttons:[{label:'Abbrechen',value:null},{label:'Als Startbild',value:()=>v.currentTime,primary:true}]});
   v.pause();URL.revokeObjectURL(u);if(ok==null)return;
   try{const po=await videoPoster(d,ok),pid=uid();await saveAsset(pid,po.data);pushUndo();it.a=pid;it.pt=r2(ok);imgCache.delete(pid);changed();}catch(e){toast('Startbild-Fehler: '+e.message);}}
-function saveVideoFile(it){const d=assets.get(it.v);if(!(d instanceof Blob)){toast('Das Video ist nicht enthalten');return;}
-  saveBlob(d,safeName(nb.name)+' Video.'+(/webm/.test(d.type)?'webm':/quicktime/.test(d.type)?'mov':'mp4'));}
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRC_T[(c^u[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+async function makeZip(files,pg){const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  for(let i=0;i<files.length;i++){pg&&pg.check();const f=files[i],data=new Uint8Array(await f.blob.arrayBuffer()),name=enc.encode(f.name),crc=crc32(data);
+    const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint32(14,crc,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,name.length,true);
+    parts.push(h.buffer,name,data);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint32(16,crc,true);c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);c.setUint16(28,name.length,true);c.setUint32(42,off,true);
+    cen.push(c.buffer,name);off+=30+name.length+data.length;}
+  const cs=cen.reduce((a,b)=>a+b.byteLength,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,e.buffer],{type:'application/zip'});}
+const vExt=b=>/webm/.test(b.type)?'webm':/quicktime/.test(b.type)?'mov':'mp4';
+function allVideos(){const L=[];nb.pages.forEach((p,pi)=>p.items.forEach(it=>{if(it.type==='video'&&assets.get(it.v) instanceof Blob)L.push({it,pi});}));return L;}
+async function saveVideoFile(one){const d=one&&assets.get(one.v);if(one&&!(d instanceof Blob)){toast('Das Video ist nicht enthalten');return;}stopVideo();
+  const AV=allVideos(),body=document.createElement('div');let scope=one?'one':'all',q='keep',au=true;
+  const metas=new Map();const meta=async x=>{if(!metas.has(x.it.v)){let m;try{m=await probeVideo(assets.get(x.it.v));URL.revokeObjectURL(m.url);}catch(e){m={dur:x.it.dur||0,w:1280,h:720};}if(!m.dur)m.dur=x.it.dur||0;metas.set(x.it.v,m);}return metas.get(x.it.v);};
+  for(const x of AV)await meta(x);
+  const list=()=>scope==='one'?AV.filter(x=>x.it===one):AV;
+  const plan=x=>{const b=assets.get(x.it.v);if(q==='keep')return {keep:true,est:b.size};const pl=vPlan(q,metas.get(x.it.v),au,b.size);return pl.est>=b.size*0.95?{keep:true,est:b.size,same:true}:pl;};
+  const upd=()=>{const L=list(),tot=L.reduce((a,x)=>a+plan(x).est,0)+(L.length>1?L.length*200:0);
+    body.innerHTML='<div class="fld" style="margin:4px 0">Was soll gespeichert werden?</div>'+
+      (one?'<label class="chk" style="margin:4px 0"><input type="radio" name="vs" value="one"'+(scope==='one'?' checked':'')+'> <span>Nur dieses Video ('+fmtT(one.dur)+', '+fmtMB(d.size)+')</span></label>':'')+
+      '<label class="chk" style="margin:4px 0"><input type="radio" name="vs" value="all"'+(scope==='all'?' checked':'')+(AV.length?'':' disabled')+'> <span>Alle Videos des Notizbuchs als ZIP ('+AV.length+' Video'+(AV.length===1?'':'s')+', '+fmtMB(AV.reduce((a,x)=>a+assets.get(x.it.v).size,0))+')</span></label>'+
+      '<div class="fld" style="margin:12px 0 4px">Qualität</div>'+
+      [['keep','So wie im Notizbuch gespeichert'],...VQ.filter(P=>P.k!=='orig').map(P=>[P.k,'Neu verkleinern: '+P.l])].map(([k,l])=>{const e=L.reduce((a,x)=>{const o=q;q=k;const r=plan(x).est;q=o;return a+r;},0);
+        return '<label class="chk" style="margin:4px 0"><input type="radio" name="vk" value="'+k+'"'+(k===q?' checked':'')+'> <span style="flex:1">'+esc(l)+'</span><span style="font-size:13px;white-space:nowrap;color:'+(e>VMAIL?'#b91c1c':'#6b7280')+'">ca. '+fmtMB(e)+'</span></label>';}).join('')+
+      (q==='keep'?'':'<label class="chk"><input type="checkbox" id="vsA"'+(au?' checked':'')+'> Ton behalten</label>')+
+      '<div style="font-size:14px;margin-top:8px">'+(tot>VMAIL?'<b style="color:#b91c1c">Zu groß für eine Mail</b> (über 15 MB) – wähle eine kleinere Stufe'+(scope==='all'?' oder nur ein Video':'')+'.':'Geschätzte Größe: <b>ca. '+fmtMB(tot)+'</b> – passt für eine Mail.')+'</div>'+
+      (q!=='keep'&&L.some(x=>plan(x).same)?'<div class="lbl" style="font-size:12px;margin-top:4px">Videos, die schon kleiner sind, werden unverändert übernommen.</div>':'');
+    body.querySelectorAll('input[name=vs]').forEach(r=>r.onchange=()=>{scope=r.value;upd();});
+    body.querySelectorAll('input[name=vk]').forEach(r=>r.onchange=()=>{q=r.value;upd();});
+    const a=body.querySelector('#vsA');if(a)a.onchange=()=>{au=a.checked;upd();};};
+  upd();
+  const ok=await modal({title:'Video speichern',body,buttons:[{label:'Abbrechen',value:null},{label:'Speichern',value:true,primary:true}]});if(!ok)return;
+  const L=list();if(!L.length)return;const pg=progress(L.length>1?'Videos werden vorbereitet …':'Video wird vorbereitet …');
+  try{const out=[],cnt={};
+    for(let i=0;i<L.length;i++){const x=L[i],b=assets.get(x.it.v),pl=plan(x);let r=b;
+      if(!pl.keep){const sub={cancelled:false,check:()=>pg.check(),set:(f,lab)=>{pg.set((i+f)/L.length,(L.length>1?'Video '+(i+1)+' von '+L.length+': ':'')+(lab||''));}};
+        Object.defineProperty(sub,'cancelled',{get:()=>pg.cancelled});Object.defineProperty(sub,'t0',{set(){},get:()=>pg.t0});
+        r=await compressVideo(b,pl,au,sub);}
+      else pg.set((i+1)/L.length,'Video '+(i+1)+' von '+L.length);
+      const k='S'+(x.pi+1);cnt[k]=(cnt[k]||0)+1;out.push({name:safeName(nb.name)+' '+k+' Video'+(cnt[k]>1?' '+cnt[k]:'')+'.'+vExt(r),blob:r});}
+    pg.set(1,'Speichern …');const res=out.length>1?await makeZip(out,pg):out[0].blob,name=out.length>1?safeName(nb.name)+' Videos.zip':out[0].name;pg.close();
+    await saveBlob(res,name);if(res.size>VMAIL)toast('Datei: '+fmtMB(res.size)+' – größer als 15 MB');}
+  catch(e){pg.close();toast(e.cancel?'Abgebrochen':'Fehler: '+e.message);}}
 const blobToDataURL=b=>new Promise((r,j)=>{const f=new FileReader();f.onload=()=>r(f.result);f.onerror=()=>j(f.error);f.readAsDataURL(b);});
 const dataURLToBlob=async u=>await (await fetch(u)).blob();
 
@@ -1780,7 +1822,7 @@ function openMenu(){if(menuEl){closeMenu();return;}commitEdit();const m=document
   it('Als PDF exportieren …',pdfDialog);it('Seite als Bild (PNG)',exportPNG);hr();
   it('Seiten-Hintergrund …',setBgDialog);it('Seite als Vorlage speichern …',saveTemplate);hr();
   it('Wer hat was? (Übersicht)',overviewDialog);it('Personen verwalten …',async()=>{commitEdit();await peopleDialog();});hr();
-  it('Notizbuch exportieren (Sicherung)',exportNb);it('Notizbuch importieren …',()=>$('#fileNb').click());hr();
+  it('Notizbuch exportieren (Sicherung)',exportNb);it('Videos speichern …',()=>{if(!allVideos().length){toast('In diesem Notizbuch sind keine Videos');return;}saveVideoFile(null);});it('Notizbuch importieren …',()=>$('#fileNb').click());hr();
   it('Einstellungen …',settingsDialog);it('Hilfe',helpDialog);
   document.body.appendChild(m);menuEl=m;setTimeout(()=>document.addEventListener('pointerdown',function h(e){if(menuEl&&!menuEl.contains(e.target)&&!e.target.closest('#moreBtn')){closeMenu();}if(!menuEl)document.removeEventListener('pointerdown',h);}),0);}
 async function settingsDialog(){const b=document.createElement('div');
