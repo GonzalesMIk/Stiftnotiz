@@ -1550,10 +1550,14 @@ function probeVideo(file){return new Promise((res,rej)=>{const v=document.create
 const VQ=[{k:'auto',l:'Automatisch – passend für Mail (≤ 15 MB)'},{k:'720',l:'Gut (720p)',h:720,vb:2500},{k:'480',l:'Klein (480p)',h:480,vb:1200},{k:'360',l:'Sehr klein (360p)',h:360,vb:600},{k:'orig',l:'Original (unverändert)'}];
 function vPlan(q,meta,audio,size){const d=meta.dur||0,ab=audio?96:0,short=Math.min(meta.w,meta.h)||720;
   if(q==='orig')return {orig:true,est:size};
-  let h,vb;if(q==='auto'){const bud=VMAIL*0.88*8/1000/Math.max(d,1)-ab;vb=clamp(bud,150,2500);h=vb>=1800?720:vb>=850?480:vb>=380?360:240;}
+  if(q==='auto'&&size<=VMAIL)return {orig:true,est:size,autoOrig:true};
+  const srcBr=d>0?size*8/1000/d:1e5;let h,vb;
+  if(q==='auto'){const bud=VMAIL*0.88*8/1000/Math.max(d,1)-ab;vb=clamp(bud,150,2500);h=vb>=1800?720:vb>=850?480:vb>=380?360:240;}
   else{const P=VQ.find(x=>x.k===q);h=P.h;vb=P.vb;}
-  if(short<h){vb=Math.max(150,vb*(short/h)*(short/h));h=short;}
-  return {h,vb:Math.round(vb),ab,est:Math.round((vb+ab)*125*d*1.03+40000)};}
+  if(short<h){vb=vb*(short/h)*(short/h);h=short;}
+  const r=(h/short)*(h/short);vb=Math.round(Math.max(60,Math.min(vb,(srcBr-(audio?64:0))*r*0.9)));
+  const est=Math.round((vb+ab)*125*d*1.03+40000);
+  return {h,vb,ab,est,useless:q!=='auto'&&est>=size*0.92};}
 async function decodeAudioBuf(buf){const C=window.OfflineAudioContext||window.webkitOfflineAudioContext;const c=new C(2,48000,48000);return await c.decodeAudioData(buf.slice(0));}
 function drawRot(x,fr,rot,ow,oh){x.save();
   if(rot===90){x.translate(ow,0);x.rotate(Math.PI/2);x.drawImage(fr,0,0,oh,ow);}
@@ -1649,11 +1653,14 @@ async function insertVideoFile(file){commitEdit();let meta;
   body.querySelector('#vPos').onclick=()=>{posT=v.currentTime;setPos();};
   const qBox=body.querySelector('#vQ');let q='auto';
   const upd=()=>{const au=body.querySelector('#vA').checked;qBox.innerHTML='';
-    for(const P of VQ){const pl=vPlan(P.k,meta,au,file.size),big=pl.est>VMAIL;const l=document.createElement('label');l.className='chk';l.style.margin='4px 0';
-      l.innerHTML='<input type="radio" name="vq"'+(P.k===q?' checked':'')+'> <span style="flex:1">'+esc(P.l)+'</span><span style="color:'+(big?'#b91c1c':'#6b7280')+';font-size:13px;white-space:nowrap">ca. '+fmtMB(pl.est)+'</span>';
+    if(vPlan(q,meta,au,file.size).useless)q='auto';
+    for(const P of VQ){const pl=vPlan(P.k,meta,au,file.size),big=pl.est>VMAIL;const l=document.createElement('label');l.className='chk';l.style.margin='4px 0';if(pl.useless)l.style.opacity='.45';
+      const name=P.k==='auto'&&pl.autoOrig?'Automatisch – Original passt schon (bleibt unverändert)':P.l;
+      l.innerHTML='<input type="radio" name="vq"'+(P.k===q?' checked':'')+(pl.useless?' disabled':'')+'> <span style="flex:1">'+esc(name)+'</span><span style="color:'+(big?'#b91c1c':'#6b7280')+';font-size:13px;white-space:nowrap">'+(pl.useless?'bringt nichts – Original ist kleiner':'ca. '+fmtMB(pl.est))+'</span>';
       l.querySelector('input').onchange=()=>{q=P.k;upd();};qBox.appendChild(l);}
     const pl=vPlan(q,meta,au,file.size),e=body.querySelector('#vEst');
-    if(pl.est>VMAIL){const fit=VQ.find(P=>P.k!=='orig'&&vPlan(P.k,meta,au,file.size).est<=VMAIL);
+    {const cb=body.querySelector('#vA');cb.disabled=!!pl.orig;cb.parentElement.style.opacity=pl.orig?'.45':'';cb.parentElement.title=pl.orig?'Beim Original bleibt der Ton unverändert':'';}
+    if(pl.est>VMAIL){const fit=VQ.find(P=>P.k!=='orig'&&!vPlan(P.k,meta,au,file.size).useless&&vPlan(P.k,meta,au,file.size).est<=VMAIL);
       e.innerHTML='<b style="color:#b91c1c">Zu groß für eine Mail</b> (über 15 MB). '+(fit?'Besser: „'+esc(fit.l)+'“.':'Das Video ist auch in der kleinsten Stufe zu lang – evtl. ohne Ton oder vorher kürzen.');}
     else e.innerHTML='Geschätzte Größe: <b>ca. '+fmtMB(pl.est)+'</b> – passt für eine Mail.';};
   body.querySelector('#vA').onchange=upd;upd();
@@ -1708,14 +1715,16 @@ async function saveVideoFile(one){const d=one&&assets.get(one.v);if(one&&!(d ins
   const metas=new Map();const meta=async x=>{if(!metas.has(x.it.v)){let m;try{m=await probeVideo(assets.get(x.it.v));URL.revokeObjectURL(m.url);}catch(e){m={dur:x.it.dur||0,w:1280,h:720};}if(!m.dur)m.dur=x.it.dur||0;metas.set(x.it.v,m);}return metas.get(x.it.v);};
   for(const x of AV)await meta(x);
   const list=()=>scope==='one'?AV.filter(x=>x.it===one):AV;
-  const plan=x=>{const b=assets.get(x.it.v);if(q==='keep')return {keep:true,est:b.size};const pl=vPlan(q,metas.get(x.it.v),au,b.size);return pl.est>=b.size*0.95?{keep:true,est:b.size,same:true}:pl;};
+  const plan=x=>{const b=assets.get(x.it.v);if(q==='keep')return {keep:true,est:b.size};const pl=vPlan(q,metas.get(x.it.v),au,b.size);return pl.orig||pl.useless||pl.est>=b.size*0.92?{keep:true,est:b.size,same:true}:pl;};
   const upd=()=>{const L=list(),tot=L.reduce((a,x)=>a+plan(x).est,0)+(L.length>1?L.length*200:0);
     body.innerHTML='<div class="fld" style="margin:4px 0">Was soll gespeichert werden?</div>'+
       (one?'<label class="chk" style="margin:4px 0"><input type="radio" name="vs" value="one"'+(scope==='one'?' checked':'')+'> <span>Nur dieses Video ('+fmtT(one.dur)+', '+fmtMB(d.size)+')</span></label>':'')+
       '<label class="chk" style="margin:4px 0"><input type="radio" name="vs" value="all"'+(scope==='all'?' checked':'')+(AV.length?'':' disabled')+'> <span>Alle Videos des Notizbuchs als ZIP ('+AV.length+' Video'+(AV.length===1?'':'s')+', '+fmtMB(AV.reduce((a,x)=>a+assets.get(x.it.v).size,0))+')</span></label>'+
       '<div class="fld" style="margin:12px 0 4px">Qualität</div>'+
-      [['keep','So wie im Notizbuch gespeichert'],...VQ.filter(P=>P.k!=='orig').map(P=>[P.k,'Neu verkleinern: '+P.l])].map(([k,l])=>{const e=L.reduce((a,x)=>{const o=q;q=k;const r=plan(x).est;q=o;return a+r;},0);
-        return '<label class="chk" style="margin:4px 0"><input type="radio" name="vk" value="'+k+'"'+(k===q?' checked':'')+'> <span style="flex:1">'+esc(l)+'</span><span style="font-size:13px;white-space:nowrap;color:'+(e>VMAIL?'#b91c1c':'#6b7280')+'">ca. '+fmtMB(e)+'</span></label>';}).join('')+
+      [['keep','So wie im Notizbuch gespeichert'],...VQ.filter(P=>P.k!=='orig').map(P=>[P.k,'Neu verkleinern: '+P.l])].map(([k,l])=>{const o=q;q=k;const e=L.reduce((a,x)=>a+plan(x).est,0),no=k!=='keep'&&L.every(x=>plan(x).same);q=o;
+        if(no&&k==='auto')l='Neu verkleinern: Automatisch – passt schon, bleibt unverändert';
+        const dis=no&&k!=='auto';
+        return '<label class="chk" style="margin:4px 0'+(dis?';opacity:.45':'')+'"><input type="radio" name="vk" value="'+k+'"'+(k===q?' checked':'')+(dis?' disabled':'')+'> <span style="flex:1">'+esc(l)+'</span><span style="font-size:13px;white-space:nowrap;color:'+(e>VMAIL?'#b91c1c':'#6b7280')+'">'+(dis?'bringt nichts – schon kleiner':'ca. '+fmtMB(e))+'</span></label>';}).join('')+
       (q==='keep'?'':'<label class="chk"><input type="checkbox" id="vsA"'+(au?' checked':'')+'> Ton behalten</label>')+
       '<div style="font-size:14px;margin-top:8px">'+(tot>VMAIL?'<b style="color:#b91c1c">Zu groß für eine Mail</b> (über 15 MB) – wähle eine kleinere Stufe'+(scope==='all'?' oder nur ein Video':'')+'.':'Geschätzte Größe: <b>ca. '+fmtMB(tot)+'</b> – passt für eine Mail.')+'</div>'+
       (q!=='keep'&&L.some(x=>plan(x).same)?'<div class="lbl" style="font-size:12px;margin-top:4px">Videos, die schon kleiner sind, werden unverändert übernommen.</div>':'');
